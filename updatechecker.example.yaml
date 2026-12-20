@@ -194,3 +194,33 @@ entries:
 #     url: "https://example.com/file.zip"
 #     target: 'C:\Files\file.zip'
 #     use_content_length_check: false  # Disable for this entry
+
+# -----------------------------------------------------------------------------
+# RULE 9: Extracting Part of an Archive - unzip_map
+# -----------------------------------------------------------------------------
+# unzip_map is a list of rules. Only the archive members that a rule selects
+# are extracted; the rest stay in the archive.
+#
+# - from: a pattern over the paths inside the archive, with '/' between folders.
+#         *, ? and [...] match inside one folder level, ** matches any depth,
+#         and a trailing / selects a whole folder ('bin/' is 'bin/**').
+#         The fixed folders at the start of the pattern are cut from each path,
+#         so 'bin/ViceHook.dll' lands as 'ViceHook.dll'.
+# - to:   a folder inside unzip_target. Default: '.', the unzip_target itself.
+#
+# A rule that selects no file, or two files that land on one path, stop the
+# whole extraction with a warning: the release layout changed.
+# unzip_map needs unzip_target and can't be combined with flatten.
+#
+# Example:
+#   vicehook:
+#     url: "https://github.com/0x000NULL/vicehook"
+#     git_asset: 'ViceHook-[\d.]+-windows-x64\.zip'
+#     target: '{{games_dir}}\ViceHook.zip'
+#     unzip_target: '{{games_dir}}\GTA6\mods'
+#     unzip_map:
+#       - from: 'bin/'                 # bin/ViceHook.dll -> mods\ViceHook.dll
+#       - from: 'docs/INSTALL.md'
+#         to: 'docs'                   # -> mods\docs\INSTALL.md
+#       - from: 'SDK/**/*.h'
+#         to: 'include'                # SDK/inc/a/b.h -> mods\include\inc\a\b.h

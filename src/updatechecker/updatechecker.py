@@ -338,6 +338,20 @@ def process_archive(entry):
         )
         return
 
+    pairs = None
+    if entry.unzip_map:
+        # Planned once, before the retries: a rule that matches nothing is a
+        # layout change of the release, not a lock that a retry or a kill fixes
+        with zipfile.ZipFile(target) as zf:
+            names = zf.namelist()
+        try:
+            pairs = tools.plan_extraction(
+                names, [(rule.from_, rule.to) for rule in entry.unzip_map]
+            )
+        except ValueError as e:
+            log.warning(f"Skipping unzip of '{target}' to '{unzip_target}': {e}")
+            return
+
     def _unlock(retry_state):
         exc = retry_state.outcome.exception()
         log.warning(
@@ -358,7 +372,11 @@ def process_archive(entry):
         ):
             with attempt:
                 tools.unzip_file(
-                    target, unzip_target, password=archive_password, flatten=flatten
+                    target,
+                    unzip_target,
+                    password=archive_password,
+                    flatten=flatten,
+                    pairs=pairs,
                 )
     # Mirrors retry_if_exception_type(Exception) above: whatever survived the
     # 4 attempts is logged and swallowed so one archive doesn't crash the run.

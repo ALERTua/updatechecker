@@ -110,6 +110,14 @@ entries:
     unzip_target: '{{tools_dir}}\tool'
     chunked_download: true         # Enable parallel download for large files
     flatten: true                  # Skip redundant versioned folder in zip
+
+  my_plugin:
+    url: "https://github.com/user/plugin"
+    git_asset: 'plugin-[\d.]+\.zip'
+    target: '{{tools_dir}}\plugin.zip'
+    unzip_target: '{{games_dir}}\mods'
+    unzip_map:                     # Extract only the bin folder, without the bin/ prefix
+      - from: 'bin/'
 ```
 
 #### Entry Options
@@ -128,6 +136,7 @@ entries:
 | `launch`                   | string | Path to launch after download                                     |
 | `arguments`                | string | Arguments for launch command                                      |
 | `flatten`                  | bool   | Skip redundant parent folder in zip (default: false)              |
+| `unzip_map`                | list   | Extract only selected members: rules `{from: <glob>, to: <folder>}` (see the example config) |
 | `chunked_download`         | bool   | Enable parallel chunked download (default: auto-detect)           |
 | `use_content_length_check` | bool   | Use file size check when metadata missing (default: true)         |
 
