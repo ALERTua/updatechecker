@@ -13,7 +13,8 @@
 *.yaml  text eol=lf
 *.yml   text eol=lf
 *.lock  text eol=lf
-Justfile text eol=lf
+*.xml   text eol=lf
+[Jj]ustfile text eol=lf
 .env.example text eol=lf
 
 # Batch files are parsed line by line by cmd.exe, which can mis-handle bare LF.
