@@ -29,5 +29,10 @@ plans/
 # Cache files for HEAD request caching
 *.meta.json
 
+# Claude Code: only the project memory is shared; settings.local.json, worktrees and local skills stay local
+.claude/*
+!.claude/memory/
+CLAUDE.local.md
+
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 graft/
