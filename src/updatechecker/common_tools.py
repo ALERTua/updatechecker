@@ -1,12 +1,14 @@
+import fnmatch
 import hashlib
 import json
 import os
+import posixpath
 import shutil
 import zipfile
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -158,6 +160,7 @@ def unzip_file(
     password: str | bytes | None = None,
     flatten: bool = False,
     max_workers: int = 10,
+    pairs: Iterable[tuple[str, str]] | None = None,
 ) -> None:
     """
     Extract a ZIP archive to a destination directory.
@@ -170,6 +173,9 @@ def unzip_file(
         flatten: If True and the archive contains exactly one top-level folder,
                  extract its contents directly into destination.
         max_workers: Maximum number of threads for parallel extraction.
+        pairs: Optional (member, path relative to destination) pairs, as
+               plan_extraction gives them. When given, only these members are
+               extracted, each to its own path; members and flatten are ignored.
 
     Raises:
         FileNotFoundError: If source does not exist.
@@ -205,16 +211,22 @@ def unzip_file(
             if any(name.startswith(f"{candidate}/") for name in all_members):
                 flatten_root = f"{candidate}/"
 
-    def extract_one(member: str) -> None:
-        if member.endswith("/"):
-            return
+    if pairs is None:
+        jobs = []
+        for member in selected_members:
+            if member.endswith("/"):
+                continue
+            relative = member
+            if flatten_root and member.startswith(flatten_root):
+                relative = member[len(flatten_root) :]
+                if not relative:
+                    continue
+            jobs.append((member, relative))
+    else:
+        jobs = list(pairs)
 
-        original_member = member
-
-        if flatten_root and member.startswith(flatten_root):
-            member = member[len(flatten_root) :]
-            if not member:
-                return
+    def extract_one(job: tuple[str, str]) -> None:
+        original_member, member = job
 
         # Purely lexical containment check: no filesystem access, so it can't
         # race with concurrent mkdir from other extraction threads (resolve()
@@ -237,7 +249,92 @@ def unzip_file(
 
     # ---- parallel extraction ----
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        list(executor.map(extract_one, selected_members))
+        list(executor.map(extract_one, jobs))
+
+
+def match_member(pattern: str, member: str) -> bool:
+    """Match a '/'-separated archive member path against a glob pattern.
+
+    `*`, `?` and `[...]` match inside one path segment (unlike plain fnmatch,
+    where `*` also crosses '/'); a `**` segment matches zero or more segments.
+    """
+    pattern_parts = pattern.split('/')
+    member_parts = member.split('/')
+
+    @cache
+    def match(i: int, j: int) -> bool:
+        if i == len(pattern_parts):
+            return j == len(member_parts)
+        if pattern_parts[i] == '**':
+            # ** takes no segment, or takes one and stays for the next
+            return match(i + 1, j) or (j < len(member_parts) and match(i, j + 1))
+        return (
+            j < len(member_parts)
+            and fnmatch.fnmatchcase(member_parts[j], pattern_parts[i])
+            and match(i + 1, j + 1)
+        )
+
+    return match(0, 0)
+
+
+def _pattern_base(pattern: str) -> list[str]:
+    """The leading segments of a pattern that hold no wildcard.
+
+    They are cut from each matched member path. A pattern without a wildcard
+    names one file, and its base is the parent folder, so the file keeps its name.
+    """
+    parts = pattern.split('/')
+    base = []
+    for part in parts:
+        if any(char in part for char in '*?['):
+            return base
+        base.append(part)
+    return base[:-1]
+
+
+def plan_extraction(
+    names: Iterable[str], rules: Iterable[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Map archive members to paths relative to the extraction folder.
+
+    Args:
+        names: Member names of the archive, as ZipFile.namelist gives them.
+        rules: (pattern, to) pairs; see match_member for the pattern syntax.
+               `to` is a folder relative to the extraction folder.
+
+    Returns:
+        (member, relative path) pairs for unzip_file. A member that no rule
+        matches is left out; one that several rules match goes to each place.
+
+    Raises:
+        ValueError: A rule matches no file (the archive layout changed), or two
+            members map to one path (parallel extraction would pick one at random).
+    """
+    files = [name for name in names if not name.endswith('/')]
+    pairs = []
+    # casefold: Windows paths ignore case, so 'A.txt' and 'a.txt' collide on disk
+    taken: dict[str, str] = {}
+    for pattern, to in rules:
+        cut = len(_pattern_base(pattern))
+        matched = [name for name in files if match_member(pattern, name)]
+        if not matched:
+            raise ValueError(
+                f"unzip_map rule '{pattern}' matches no file in the archive"
+            )
+        for name in matched:
+            # 'bin/**' also matches a file named 'bin': keep its name, not ''
+            rest = name.split('/')[cut:] or name.split('/')[-1:]
+            relative = posixpath.normpath(posixpath.join(to, *rest))
+            key = relative.casefold()
+            if key in taken:
+                if taken[key] == name:
+                    continue
+                raise ValueError(
+                    f"'{taken[key]}' and '{name}' both map to '{relative}'"
+                )
+            taken[key] = name
+            pairs.append((name, relative))
+    return pairs
 
 
 def is_filename_archive(filename) -> bool:

@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import yaml
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .logger import log
 
@@ -16,6 +16,44 @@ VARIABLE_PATTERN = re.compile(r'\{\{(\w+)\}\}')
 
 # Pattern to match %ENV_VAR%
 ENV_PATTERN = re.compile(r'%(\w+)%')
+
+
+def _normalize_relative_path(value: str, field: str) -> str:
+    """Turn a relative path into '/'-separated form; refuse absolute paths and '..'."""
+    value = value.replace('\\', '/')
+    # ':' covers a drive (C:\x, C:x); a leading '/' covers /x and UNC //host/share
+    if value.startswith('/') or ':' in value:
+        raise ValueError(f"{field} must be a relative path, got '{value}'")
+    if '..' in value.split('/'):
+        raise ValueError(f"{field} must not contain '..', got '{value}'")
+    return value
+
+
+class UnzipRule(BaseModel):
+    """One rule of unzip_map: the archive members that match `from` go to `to`.
+
+    `from` is a glob over member paths: `*`, `?` and `[...]` match inside one
+    path segment, a `**` segment matches any number of segments, and a
+    trailing `/` selects a whole folder. `to` is a folder inside unzip_target.
+    """
+
+    model_config = ConfigDict(populate_by_name=True, extra='forbid')
+
+    from_: str = Field(alias='from')
+    to: str = '.'
+
+    @field_validator('from_')
+    def validate_from(cls, v: str):
+        v = _normalize_relative_path(v, 'from')
+        if not v.strip('/'):
+            raise ValueError("from must not be empty")
+        if v.endswith('/'):
+            v += '**'
+        return v
+
+    @field_validator('to')
+    def validate_to(cls, v: str):
+        return _normalize_relative_path(v, 'to').strip('/') or '.'
 
 
 class Entry(BaseModel):
@@ -33,8 +71,22 @@ class Entry(BaseModel):
     archive_password: str | None = None
     variables: dict | None = None
     flatten: bool = False
+    unzip_map: list[UnzipRule] | None = None
     chunked_download: bool | None = None  # None = auto, True = force, False = never
     use_content_length_check: bool = True
+
+    @model_validator(mode='after')
+    def validate_unzip_map(self):
+        if self.unzip_map is None:
+            return self
+        if not self.unzip_map:
+            raise ValueError("unzip_map needs at least one rule")
+        if self.unzip_target is None:
+            raise ValueError("unzip_map needs unzip_target")
+        if self.flatten:
+            # Both decide where a member lands; refuse instead of picking one silently
+            raise ValueError("unzip_map and flatten can't be used together")
+        return self
 
     @field_validator('unzip_target')
     def validate_unzip_target(cls, v: str):
