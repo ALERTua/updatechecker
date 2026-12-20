@@ -122,6 +122,8 @@ entries:
 
 #### Entry Options
 
+An entry accepts only the options below. An unknown option, for example a typo in a name, stops the config validation with an error.
+
 | Option                     | Type   | Description                                                       |
 |----------------------------|--------|-------------------------------------------------------------------|
 | `url`                      | string | URL to download from or GitHub repo URL                           |

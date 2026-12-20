@@ -57,6 +57,9 @@ class UnzipRule(BaseModel):
 
 
 class Entry(BaseModel):
+    # A typo in an option name must fail the validation, not drop the option in silence
+    model_config = ConfigDict(extra='forbid')
+
     name: str
     url: str
     md5: str | None = None

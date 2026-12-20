@@ -78,3 +78,54 @@ def test_allow_prerelease_defaults_to_false():
 
     entry = Entry(name='test', url='https://example.com/file.zip', target='./file.zip')
     assert entry.allow_prerelease is False
+
+
+class TestUnknownOption:
+    """An unknown entry option must fail the validation, not vanish."""
+
+    def test_entry_refuses_unknown_option(self):
+        import pytest
+        from pydantic import ValidationError
+
+        from updatechecker.config import Entry
+
+        with pytest.raises(ValidationError, match='unzip_mpa'):
+            Entry(
+                name='test',
+                url='https://example.com/file.zip',
+                target='./file.zip',
+                unzip_mpa=[{'from': 'bin/'}],
+            )
+
+    def test_config_validate_refuses_unknown_option(self, tmp_path):
+        import pytest
+        from pydantic import ValidationError
+
+        from updatechecker.config import Config
+
+        config_file = tmp_path / 'updatechecker.yaml'
+        config_file.write_text(
+            "entries:\n"
+            "  tool:\n"
+            "    url: 'https://example.com/file.zip'\n"
+            "    target: './file.zip'\n"
+            "    kill_if_lockd: 'tool.exe'\n",
+            encoding='utf-8',
+        )
+        with pytest.raises(ValidationError, match='kill_if_lockd'):
+            Config(config_file).validate()
+
+    def test_entry_variables_are_not_an_unknown_option(self, tmp_path):
+        from updatechecker.config import Config
+
+        config_file = tmp_path / 'updatechecker.yaml'
+        config_file.write_text(
+            "entries:\n"
+            "  tool:\n"
+            "    variables:\n"
+            "      home: 'C:/tools'\n"
+            "    url: 'https://example.com/file.zip'\n"
+            "    target: '{{home}}/file.zip'\n",
+            encoding='utf-8',
+        )
+        Config(config_file).validate()
