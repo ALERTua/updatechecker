@@ -1,6 +1,37 @@
 """Tests for CLI module."""
 
+import sys
+from importlib.metadata import entry_points
+
+import pytest
+
+from updatechecker import cli
 from updatechecker.cli import parse_arg_entries
+
+
+class TestConsoleScript:
+    """The installed `updatechecker` command must parse its arguments."""
+
+    def test_arguments_reach_updatechecker(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(cli, 'updatechecker', lambda **kw: calls.append(kw) or 0)
+        monkeypatch.setattr(
+            sys,
+            'argv',
+            ['updatechecker', '--entries', 'a,b', '--no-async', '--force'],
+        )
+        (script,) = entry_points(group='console_scripts', name='updatechecker')
+
+        # The generated script calls the entry point with no arguments,
+        # then passes its return value to sys.exit
+        with pytest.raises(SystemExit) as exit_info:
+            sys.exit(script.load()())
+
+        assert exit_info.value.code in (0, None)
+        assert len(calls) == 1
+        assert calls[0]['entries'] == ['a', 'b']
+        assert calls[0]['_async'] is False
+        assert calls[0]['force'] is True
 
 
 class TestParseEntries:

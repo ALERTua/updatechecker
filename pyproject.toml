@@ -29,7 +29,7 @@ dev = [
 package = true
 
 [project.scripts]
-updatechecker = "updatechecker.cli:cli"
+updatechecker = "updatechecker.cli:app"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
