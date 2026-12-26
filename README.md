@@ -17,6 +17,7 @@ A Python utility for automatically checking and downloading updates for files an
 - **HTTP HEAD optimization** - Skip downloads when file hasn't changed (ETag, Last-Modified, Content-Length checks)
 - **Automatic backup of existing files**
 - **Process management** - Kill and relaunch capabilities for locked files
+- **Commands around an update** - Run your own commands before and after the files are replaced
 - **Archive extraction support** - Automatic unzip with optional flatten mode
 - **Concurrent processing** - Thread pooling for multiple entries
 - **GitHub API support** - Authenticated requests with token to avoid rate limits
@@ -39,7 +40,8 @@ flowchart TD
     G -->|Match| F
     G -->|No Match| D
     D --> H[Verify MD5]
-    H --> I[Backup Existing]
+    H --> H1[Run before_update]
+    H1 --> I[Backup Existing]
     I --> J[Update File]
     J --> K{Archive?}
     K -->|Yes| L{Flatten?}
@@ -49,8 +51,10 @@ flowchart TD
     L1 --> M
     L2 --> M
     M -->|Yes| N[Kill Process]
-    N --> O{Relaunch?}
-    M -->|No| P{Launch Config?}
+    N --> N1[Run after_update]
+    N1 --> O{Relaunch?}
+    M -->|No| M1[Run after_update]
+    M1 --> P{Launch Config?}
     O -->|Yes| Q[Relaunch Application]
     O -->|No| P
     P -->|Yes| R[Launch Application]
@@ -137,6 +141,8 @@ An entry accepts only the options below. An unknown option, for example a typo i
 | `relaunch`                 | bool   | Relaunch the killed process (default: false)                      |
 | `launch`                   | string | Path to launch after download                                     |
 | `arguments`                | string | Arguments for launch command                                      |
+| `before_update`            | string or list | Commands to run before the files are replaced (see the example config) |
+| `after_update`             | string or list | Commands to run after the files are replaced, also when the replacement failed |
 | `flatten`                  | bool   | Skip redundant parent folder in zip (default: false)              |
 | `unzip_map`                | list   | Extract only selected members: rules `{from: <glob>, to: <folder>}` (see the example config) |
 | `chunked_download`         | bool   | Enable parallel chunked download (default: auto-detect)           |

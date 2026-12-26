@@ -71,6 +71,8 @@ class Entry(BaseModel):
     relaunch: bool | None = False
     launch: str | None = None
     arguments: str | None = None
+    before_update: list[str] = []
+    after_update: list[str] = []
     archive_password: str | None = None
     variables: dict | None = None
     flatten: bool = False
@@ -107,6 +109,13 @@ class Entry(BaseModel):
                 "kill_if_locked must be the path to the executable to kill, not 'true'"
             )
         return v or None
+
+    @field_validator('before_update', 'after_update', mode='before')
+    def validate_commands(cls, v):
+        commands = [v] if isinstance(v, str) else v or []
+        if any(isinstance(c, str) and not c.strip() for c in commands):
+            raise ValueError("a command must not be empty")
+        return commands
 
     @field_validator('url')
     def validate_url(cls, v: str):
@@ -170,23 +179,26 @@ def expand_env_variables(text: str) -> str:
 
 
 def substitute_variables(
-    text: str, variables: dict, error_context: str = 'path'
-) -> str:
+    text: str | list, variables: dict, error_context: str = 'path'
+) -> str | list:
     """
     Substitute {{variable_name}} placeholders in text with values from variables dict.
     Also expands %ENV_VAR% placeholders from environment variables.
 
     Args:
-        text: String containing {{variable_name}} placeholders
+        text: String containing {{variable_name}} placeholders, or a list of them
         variables: Dictionary mapping variable names to their values
         error_context: Context string for error messages (e.g., entry name)
 
     Returns:
-        String with all placeholders substituted
+        The string, or the list, with all placeholders substituted
 
     Raises:
         ValueError: If a variable is referenced but not defined
     """
+    if isinstance(text, list):
+        return [substitute_variables(item, variables, error_context) for item in text]
+
     if not text or not isinstance(text, str):
         return text
 
@@ -240,7 +252,15 @@ def entry_validator(entries, variables=None):
     if variables is None:
         variables = {}
 
-    path_fields = ['target', 'unzip_target', 'kill_if_locked', 'launch', 'arguments']
+    path_fields = [
+        'target',
+        'unzip_target',
+        'kill_if_locked',
+        'launch',
+        'arguments',
+        'before_update',
+        'after_update',
+    ]
 
     for entry_name, entry_data in entries.items():
         entry = entry_data.copy()

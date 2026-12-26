@@ -224,3 +224,35 @@ entries:
 #         to: 'docs'                   # -> mods\docs\INSTALL.md
 #       - from: 'SDK/**/*.h'
 #         to: 'include'                # SDK/inc/a/b.h -> mods\include\inc\a\b.h
+
+# -----------------------------------------------------------------------------
+# RULE 10: Commands Around an Update - before_update, after_update
+# -----------------------------------------------------------------------------
+# Use them for a program that needs its own command to stop and to start, for
+# example a service. Each option takes one command or a list of commands.
+#
+# The order of an update:
+#   1. The new version is downloaded. The program still runs.
+#   2. The before_update commands run, one after another.
+#   3. The files are replaced and the archive is extracted. If a file is still
+#      locked, kill_if_locked applies.
+#   4. The after_update commands run, also when step 3 failed.
+#   5. relaunch or launch applies.
+#
+# - Without a new version, no command runs.
+# - A command that fails or runs longer than 60 seconds is logged, and the
+#   update continues.
+# - {{variables}} and %ENV_VARS% work in a command.
+# - On Windows, put a program path with spaces in double quotes.
+# - No shell is used. For a .cmd file, a pipe or &&, write cmd.exe /c "...".
+#
+# Example:
+#   my_service:
+#     url: "https://github.com/username/my_service"
+#     git_asset: 'my_service-windows\.zip'
+#     target: '{{progs}}\my_service.zip'
+#     unzip_target: '{{progs}}\my_service'
+#     before_update: 'sc.exe stop my_service'
+#     after_update:
+#       - '"{{progs}}\my_service\my_service.exe" --migrate'
+#       - 'sc.exe start my_service'
