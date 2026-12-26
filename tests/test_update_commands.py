@@ -1,7 +1,7 @@
 """Tests for before_update / after_update and the replacement of the target."""
 
-import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -32,7 +32,7 @@ def events():
 
 @pytest.fixture
 def recorded_commands(events):
-    def record(commands, option):
+    def record(commands, option, timeout):
         events.extend(commands)
 
     with patch(f'{MODULE}.run_commands', side_effect=record):
@@ -88,6 +88,14 @@ class TestOptions:
         with pytest.raises((ValueError, TypeError)):
             make_entry(tmp_path, before_update=value)
 
+    @pytest.mark.parametrize('field', ['before_update_timeout', 'after_update_timeout'])
+    def test_timeout_is_a_positive_number(self, tmp_path, field):
+        assert getattr(make_entry(tmp_path), field) == 120
+        assert getattr(make_entry(tmp_path, **{field: 0.5}), field) == 0.5
+        for value in (0, -1, float('inf'), 'soon'):
+            with pytest.raises(ValueError):
+                make_entry(tmp_path, **{field: value})
+
     def test_variables_in_a_command_and_in_a_list(self):
         raw = {
             'url': URL,
@@ -111,7 +119,9 @@ class TestRunCommands:
     def test_commands_run_in_order(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         run_commands(
-            [python_command(f"open('log', 'a').write('{n}')") for n in (1, 2)], 'test'
+            [python_command(f"open('log', 'a').write('{n}')") for n in (1, 2)],
+            'test',
+            60,
         )
         assert (tmp_path / 'log').read_text() == '12'
 
@@ -124,18 +134,24 @@ class TestRunCommands:
                 python_command("open('log', 'w').write('ran')"),
             ],
             'test',
+            60,
         )
         assert (tmp_path / 'log').read_text() == 'ran'
 
-    def test_a_hanging_command_is_stopped(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
-        real_run = subprocess.run
-        with (
-            patch(f'{MODULE}.COMMAND_TIMEOUT', 1),
-            patch(f'{MODULE}.subprocess.run', side_effect=real_run) as mock_run,
-        ):
-            run_commands([python_command('import time; time.sleep(30)')], 'test')
-        assert mock_run.call_args.kwargs['timeout'] == 1
+    def test_a_hanging_command_is_stopped(self):
+        started = time.monotonic()
+        run_commands([python_command('import time; time.sleep(30)')], 'test', 0.5)
+        assert time.monotonic() - started < 10
+
+    def test_each_option_passes_its_own_timeout(self, tmp_path):
+        entry = make_entry(tmp_path, before_update_timeout=5, after_update_timeout=300)
+        new_file = tmp_path / 'new.exe'
+        new_file.write_bytes(b'new')
+
+        with patch(f'{MODULE}.subprocess.run', return_value=Mock(returncode=0)) as run:
+            install_update(entry, URL, new_file)
+
+        assert [call.kwargs['timeout'] for call in run.call_args_list] == [5, 300]
 
 
 @pytest.mark.usefixtures('recorded_commands')

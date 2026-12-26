@@ -72,7 +72,9 @@ class Entry(BaseModel):
     launch: str | None = None
     arguments: str | None = None
     before_update: list[str] = []
+    before_update_timeout: float = Field(default=120, gt=0, allow_inf_nan=False)
     after_update: list[str] = []
+    after_update_timeout: float = Field(default=120, gt=0, allow_inf_nan=False)
     archive_password: str | None = None
     variables: dict | None = None
     flatten: bool = False

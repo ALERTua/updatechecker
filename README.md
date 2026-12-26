@@ -122,32 +122,52 @@ entries:
     unzip_target: '{{games_dir}}\mods'
     unzip_map:                     # Extract only the bin folder, without the bin/ prefix
       - from: 'bin/'
+
+  my_service:
+    url: "https://github.com/user/service"
+    git_asset: 'service-windows\.zip'
+    target: '{{tools_dir}}\service.zip'
+    unzip_target: '{{tools_dir}}\service'
+    before_update: 'sc.exe stop my_service'   # Stop the service before its files are replaced
+    after_update: 'sc.exe start my_service'
 ```
+
+#### Top-level Fields
+
+| Field          | Type           | Default                                 | Description |
+|----------------|----------------|-----------------------------------------|-------------|
+| `entries`      | map            | none                                    | The files to keep up to date. Each key is the name of an entry, and its value holds the options below. |
+| `variables`    | map of strings | none                                    | Values that `{{name}}` inserts into the options of each entry. A variable can use an environment variable (`%NAME%`) and a variable defined above it. |
+| `github_token` | string         | the `GITHUB_TOKEN` environment variable | The token for the GitHub API. It raises the rate limit and opens private repositories. `--gh-token` overrides it. |
 
 #### Entry Options
 
 An entry accepts only the options below. An unknown option, for example a typo in a name, stops the config validation with an error.
 
-| Option                     | Type   | Description                                                       |
-|----------------------------|--------|-------------------------------------------------------------------|
-| `url`                      | string | URL to download from or GitHub repo URL                           |
-| `git_asset`                | string | Regex pattern to match GitHub release asset                       |
-| `allow_prerelease`         | bool   | Allow using the most recent release instead of the latest release |
-| `md5`                      | string | URL containing MD5 hash for verification                          |
-| `target`                   | string | Full path to save downloaded file                                 |
-| `unzip_target`             | string | Directory to extract archive to                                   |
-| `archive_password`         | string | Password for encrypted archives                                   |
-| `kill_if_locked`           | string | Process path/name to kill if file is locked                       |
-| `relaunch`                 | bool   | Relaunch the killed process (default: false)                      |
-| `launch`                   | string | Path to launch after download                                     |
-| `arguments`                | string | Arguments for launch command                                      |
-| `before_update`            | string or list | Commands to run before the files are replaced (see the example config) |
-| `after_update`             | string or list | Commands to run after the files are replaced, also when the replacement failed |
-| `flatten`                  | bool   | Skip redundant parent folder in zip (default: false)              |
-| `unzip_map`                | list   | Extract only selected members: rules `{from: <glob>, to: <folder>}` (see the example config) |
-| `chunked_download`         | bool   | Enable parallel chunked download (default: auto-detect)           |
-| `use_content_length_check` | bool   | Use file size check when metadata missing (default: true)         |
+`{{name}}` and `%NAME%` work in `target`, `unzip_target`, `kill_if_locked`, `launch`, `arguments`, `before_update` and `after_update`.
 
+| Option                     | Type           | Default           | Description |
+|----------------------------|----------------|-------------------|-------------|
+| `url`                      | string         | required          | The URL of the file, or of a GitHub repository together with `git_asset`. |
+| `git_asset`                | string         | none              | A regular expression for the name of the release asset. It must match from the start of the name. When several assets match, the most recently updated one is used. |
+| `allow_prerelease`         | bool           | `false`           | Use the most recent release, also when it is a pre-release. By default, only the latest stable release is used. |
+| `target`                   | string         | required          | The full path of the downloaded file. When it is an existing folder, the file keeps its name from the URL. The folder of the file must exist. |
+| `md5`                      | string         | none              | The URL of a text that starts with the MD5 hash of the file. When the hash equals the hash of the local file, the download is skipped. The downloaded file itself is not checked against it. |
+| `use_content_length_check` | bool           | `true`            | For a local file that updatechecker has no saved data about: skip the download when its size equals the size on the server. With `false`, such a file is downloaded again. |
+| `chunked_download`         | bool           | auto              | `true` downloads in parallel chunks, `false` never does. By default, only large files (10 MB or more) use chunks. |
+| `unzip_target`             | string         | none              | The folder to extract the archive to. It is created when it does not exist. Only zip archives are supported. |
+| `archive_password`         | string         | none              | The password of an encrypted archive. |
+| `flatten`                  | bool           | `false`           | When the archive holds exactly one top-level folder, extract the content of that folder without the folder itself. |
+| `unzip_map`                | list           | the whole archive | Extract only the selected files. Each rule has `from`, a pattern over the paths in the archive, and an optional `to`, a folder inside `unzip_target`. It needs `unzip_target` and can't be used with `flatten`. |
+| `before_update`            | string or list | none              | One command or a list of commands to run after the download, before the files are replaced. They run only when there is a new version. A failed command is logged, and the update continues. |
+| `before_update_timeout`    | number         | `120`             | The time limit of each `before_update` command, in seconds. A command that exceeds it is stopped. |
+| `after_update`             | string or list | none              | One command or a list of commands to run after the files are replaced, also when the replacement failed. |
+| `after_update_timeout`     | number         | `120`             | The time limit of each `after_update` command, in seconds. A command that exceeds it is stopped. |
+| `kill_if_locked`           | string         | none              | The full path of the program to kill when it locks a file that must be replaced. |
+| `relaunch`                 | bool           | `false`           | Start the `kill_if_locked` program again when it was killed to replace `target`. |
+| `launch`                   | string         | none              | The program to start after a download or an update. It does not start when `kill_if_locked` killed a program to replace `target`. |
+| `arguments`                | string         | none              | The command-line arguments for `launch` and for `relaunch`. |
+| `variables`                | map of strings | none              | Variables of this entry only. They override the global variables with the same name. |
 
 ### CLI Usage
 

@@ -23,8 +23,6 @@ from .config import (
 from .downloader import DownloaderFactory
 from .logger import log
 
-COMMAND_TIMEOUT = 60  # seconds, for each command
-
 
 def get_default_config_path() -> Path:
     """Get the default config path.
@@ -106,9 +104,10 @@ def _remove_leftover(path: Path) -> None:
         log.debug(f"Couldn't remove '{path}': {e}")
 
 
-def run_commands(commands: list[str], option: str) -> None:
+def run_commands(commands: list[str], option: str, timeout: float) -> None:
     """Run commands one after another and wait for each, without a shell.
 
+    The timeout is in seconds and applies to each command separately.
     A failed command is only logged: the update must not depend on it.
     """
     for command in commands:
@@ -119,7 +118,7 @@ def run_commands(commands: list[str], option: str) -> None:
             result = subprocess.run(
                 command if os.name == 'nt' else shlex.split(command),
                 stdin=subprocess.DEVNULL,
-                timeout=COMMAND_TIMEOUT,
+                timeout=timeout,
                 check=False,
             )
         except (OSError, ValueError, subprocess.TimeoutExpired) as e:
@@ -308,7 +307,7 @@ def install_update(entry: Entry, url: str, new_file: Path) -> None:
     """
     target = Path(entry.target)
     try:
-        run_commands(entry.before_update, 'before_update')
+        run_commands(entry.before_update, 'before_update', entry.before_update_timeout)
         killed = _replace_target(target, new_file, entry.kill_if_locked)
         if killed is None:
             return
@@ -317,7 +316,7 @@ def install_update(entry: Entry, url: str, new_file: Path) -> None:
         process_archive(entry)
     finally:
         _remove_leftover(new_file)
-        run_commands(entry.after_update, 'after_update')
+        run_commands(entry.after_update, 'after_update', entry.after_update_timeout)
 
     if killed:
         if entry.relaunch is True and entry.kill_if_locked is not None:
