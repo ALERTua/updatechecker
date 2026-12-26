@@ -59,7 +59,15 @@ def prepare_entry(entry_dict: dict, name: str, variables: dict) -> Entry:
     merged_variables = {**variables, **resolved_entry_vars}
 
     # Path fields that should have variable substitution
-    path_fields = ['target', 'unzip_target', 'kill_if_locked', 'launch', 'arguments']
+    path_fields = [
+        'target',
+        'unzip_target',
+        'kill_if_locked',
+        'launch',
+        'arguments',
+        'before_update',
+        'after_update',
+    ]
 
     # Substitute variables in path fields
     for field in path_fields:
@@ -69,37 +77,58 @@ def prepare_entry(entry_dict: dict, name: str, variables: dict) -> Entry:
     return Entry(**entry, name=name)
 
 
-def _download_to_target(
+def _download_to_part(
     downloader, url: str, target: Path, chunked_download: bool | None = None
-) -> bool:
-    """Download url into target via a temporary .part file and atomic replace.
-
-    Keeps the existing target intact if the download fails mid-way.
+) -> Path | None:
+    """Download url into a .part file next to target, which stays untouched.
 
     Returns:
-        True on success, False on failure.
+        The path of the .part file, or None on failure.
     """
     part_file = target.with_name(target.name + '.part')
     result = downloader.download_file_from_url(
         url, part_file, chunked_download=chunked_download
     )
-
-    success = False
     if result is not None and part_file.exists():
-        try:
-            os.replace(part_file, target)
-            success = True
-        except OSError as e:
-            log.error(
-                f"Couldn't move downloaded file to '{target}': {type(e).__name__} {e}"
-            )
+        return part_file
 
+    log.error(f"Download of '{url}' failed, '{target}' stays as it is")
+    _remove_leftover(part_file)
+    return None
+
+
+def _remove_leftover(path: Path) -> None:
     try:
-        part_file.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
     except OSError as e:
-        log.debug(f"Couldn't remove part file '{part_file}': {e}")
+        log.debug(f"Couldn't remove '{path}': {e}")
 
-    return success
+
+def run_commands(commands: list[str], option: str, timeout: float) -> None:
+    """Run commands one after another and wait for each, without a shell.
+
+    The timeout is in seconds and applies to each command separately.
+    A failed command is only logged: the update must not depend on it.
+    """
+    for command in commands:
+        log.info(f"Running {option} command: {command}")
+        try:
+            # The output isn't captured: a program that the command leaves running
+            # would keep the pipe open and block the wait
+            result = subprocess.run(
+                command if os.name == 'nt' else shlex.split(command),
+                stdin=subprocess.DEVNULL,
+                timeout=timeout,
+                check=False,
+            )
+        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+            log.warning(f"{option} command failed: {type(e).__name__} {e}")
+            continue
+
+        if result.returncode != 0:
+            log.warning(
+                f"{option} command exited with code {result.returncode}: {command}"
+            )
 
 
 def launch_detached(program: str, arguments: str | None = None) -> None:
@@ -140,10 +169,6 @@ def process_entry(entry: Entry, force: bool = False, gh_token: str | None = None
     url_md5 = entry.md5
     git_asset = entry.git_asset
     allow_prerelease = entry.allow_prerelease
-    launch = entry.launch
-    arguments = entry.arguments
-    kill_if_locked = entry.kill_if_locked
-    relaunch = entry.relaunch
 
     # Create appropriate downloader based on entry type
     downloader = DownloaderFactory.create(entry, gh_token)
@@ -202,15 +227,11 @@ def process_entry(entry: Entry, force: bool = False, gh_token: str | None = None
 
     if not target.exists():
         log.debug(f"Target '{target}' doesn't exist. Just downloading url")
-        if not _download_to_target(
+        new_file = _download_to_part(
             downloader, url, target, chunked_download=entry.chunked_download
-        ):
-            log.error(f"Download of '{url}' to '{target}' failed")
-            return
-        tools.update_file_metadata(url, target)
-        process_archive(entry)
-        if launch:
-            launch_detached(launch, arguments)
+        )
+        if new_file is not None:
+            install_update(entry, url, new_file)
         return
 
     # If HEAD check determined file doesn't need update, skip download
@@ -268,56 +289,91 @@ def process_entry(entry: Entry, force: bool = False, gh_token: str | None = None
 
     log.info(f"Updating {target}")
 
-    bak_file = Path(target.with_suffix('.bak'))
-    if bak_file.exists():
-        log.debug(f"Deleting old backup for '{target}'")
-        bak_file.unlink()
-
-    killed = False
-    try:
-        target.rename(bak_file)
-    except OSError as e:
-        if not kill_if_locked:
-            log.warning(f"Couldn't back up '{target}': {type(e)} {e}")
-            return
-
-        killed = tools.kill_process(exe_path=kill_if_locked)
-
-        # kill_process waited for termination - the lock should be gone now
-        try:
-            target.rename(bak_file)
-        except OSError as retry_e:
-            log.warning(
-                f"Couldn't back up '{target}' even after killing "
-                f"'{kill_if_locked}': {type(retry_e).__name__} {retry_e}"
-            )
-            return
-
     if temp_file.exists():
-        log.debug(f"Moving '{temp_file}' to '{target}'")
-        shutil.move(str(temp_file), str(target))
-        del_temp()
-    elif not _download_to_target(
-        downloader, url, target, chunked_download=entry.chunked_download
-    ):
-        log.error(f"Download of '{url}' failed, restoring previous '{target}'")
-        if not target.exists() and bak_file.exists():
-            bak_file.rename(target)
-        return
+        new_file = temp_file
+    else:
+        new_file = _download_to_part(
+            downloader, url, target, chunked_download=entry.chunked_download
+        )
+    if new_file is not None:
+        install_update(entry, url, new_file)
 
-    # Update metadata only after successful download
-    tools.update_file_metadata(url, target)
 
-    process_archive(entry)
-    if not target.exists() and bak_file.exists():
-        bak_file.rename(target)
+def install_update(entry: Entry, url: str, new_file: Path) -> None:
+    """Put the downloaded new_file in place of the target and start the programs.
+
+    The before_update and after_update commands enclose only the replacement of
+    the files, so a program that they stop is down for a short time.
+    """
+    target = Path(entry.target)
+    try:
+        run_commands(entry.before_update, 'before_update', entry.before_update_timeout)
+        killed = _replace_target(target, new_file, entry.kill_if_locked)
+        if killed is None:
+            return
+        # Update metadata only after the new file is in place
+        tools.update_file_metadata(url, target)
+        process_archive(entry)
+    finally:
+        _remove_leftover(new_file)
+        run_commands(entry.after_update, 'after_update', entry.after_update_timeout)
 
     if killed:
-        if relaunch is True and kill_if_locked is not None:
+        if entry.relaunch is True and entry.kill_if_locked is not None:
             # noinspection bad-argument-type
-            launch_detached(kill_if_locked, arguments)
-    elif launch:
-        launch_detached(launch, arguments)
+            launch_detached(entry.kill_if_locked, entry.arguments)
+    elif entry.launch:
+        launch_detached(entry.launch, entry.arguments)
+
+
+def _replace_target(
+    target: Path, new_file: Path, kill_if_locked: str | None
+) -> bool | None:
+    """Move new_file to target and keep the previous target as a .bak file.
+
+    Returns:
+        Whether a program was killed to unlock the target, None on failure.
+    """
+    killed = False
+    had_target = target.exists()
+    bak_file = target.with_suffix('.bak')
+    if had_target:
+        if bak_file.exists():
+            log.debug(f"Deleting old backup for '{target}'")
+            bak_file.unlink()
+
+        try:
+            target.rename(bak_file)
+        except OSError as e:
+            if not kill_if_locked:
+                log.warning(f"Couldn't back up '{target}': {type(e)} {e}")
+                return None
+
+            killed = tools.kill_process(exe_path=kill_if_locked)
+
+            # kill_process waited for termination - the lock should be gone now
+            try:
+                target.rename(bak_file)
+            except OSError as retry_e:
+                log.warning(
+                    f"Couldn't back up '{target}' even after killing "
+                    f"'{kill_if_locked}': {type(retry_e).__name__} {retry_e}"
+                )
+                return None
+
+    log.debug(f"Moving '{new_file}' to '{target}'")
+    try:
+        shutil.move(str(new_file), str(target))
+    except OSError as e:
+        log.error(f"Couldn't move the new file to '{target}': {type(e).__name__} {e}")
+        # A move between two disks can leave a part of the file
+        _remove_leftover(target)
+        if had_target and not target.exists():
+            log.info(f"Restoring previous '{target}'")
+            bak_file.rename(target)
+        return None
+
+    return killed
 
 
 def process_archive(entry):

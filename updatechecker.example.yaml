@@ -133,23 +133,60 @@ variables:
 
 entries:
 
+  # This entry shows every option. A real entry needs only url and target.
   entry_title:
+    # Variables of this entry only. They override the global ones.
     variables:
-      drive_root: 'C:'  # variables can be defined per entry and will override the global ones
+      drive_root: 'C:'
 
-    url: "https://github.com/username/repo"  # file uri or git repo uri
-    git_asset: ''  # a regexp pattern to get the git release file if the url is a github repo
-    allow_prerelease: false  # allow using the most recent release instead of the latest release
-    md5: "https://www.md5.file/uri"  # uri that contains an md5 hash for the downloaded file
-    # notice paths are surrounded with single quotes while URL and other strings - with double quotes
-    target: '{{drive_root}}\file.zip'  # full file directory path or full file path to download the file to
-    chunked_download: true  # download the file in chunks. default: true
-    unzip_target: '{{drive_root}}'  # if the file is an archive - unzip it to target
+    # --- What to download ---
+    # The URL of a file, or of a GitHub repository together with git_asset. Required.
+    url: "https://github.com/username/repo"
+    # A regular expression for the name of the release asset, from the start of the name.
+    git_asset: 'repo-.*-windows\.zip'
+    # true: use the most recent release, also a pre-release. Default: false.
+    allow_prerelease: false
+    # The URL of a text that starts with the MD5 hash of the file. If the local
+    # file has the same hash, the download is skipped.
+    md5: "https://www.md5.file/uri"
+    # Skip the download when the size of a local file without saved data equals the
+    # size on the server. Default: true. See RULE 8.
+    use_content_length_check: true
+    # true: download in parallel chunks, false: never. Default: only large files.
+    chunked_download: true
+
+    # --- Where to put it ---
+    # The full path of the downloaded file, or an existing folder. Required.
+    # Paths are in single quotes, URLs and other strings are in double quotes.
+    target: '{{drive_root}}\file.zip'
+    # The folder to extract the zip archive to.
+    unzip_target: '{{drive_root}}\folder'
+    # The password of an encrypted archive.
     archive_password: "archive password"
-    kill_if_locked: '%SYSTEMROOT%\explorer.exe'  # kill this process full path or name, if the target is locked while downloading or unzipping
-    relaunch: true  # Relaunch the kill_if_locked path. default: false
-    launch: '%SYSTEMROOT%\explorer.exe'  # launch this file after download
-    arguments: ''  # launch the launch with these arguments
+    # Extract the content of a single top-level folder without the folder. Default: false.
+    # See RULE 7.
+    flatten: false
+    # Extract only the selected files. Can't be used with flatten: true. See RULE 9.
+    unzip_map:
+      - from: 'bin/'
+        to: '.'
+
+    # --- Programs that use the files ---
+    # Commands before and after the files are replaced: one string or a list. See RULE 10.
+    before_update: 'sc.exe stop my_service'
+    # The time limit of each command, in seconds. Default: 120.
+    before_update_timeout: 120
+    after_update:
+      - 'sc.exe start my_service'
+    after_update_timeout: 120
+    # The full path of the program to kill when it locks a file that must be replaced.
+    kill_if_locked: '{{drive_root}}\folder\program.exe'
+    # Start the killed program again. Default: false.
+    relaunch: true
+    # The program to start after a download or an update.
+    launch: '{{drive_root}}\folder\program.exe'
+    # The arguments for launch and for relaunch.
+    arguments: '--minimized'
 
   d912pxy:
     url: "https://github.com/megai2/d912pxy"
@@ -224,3 +261,39 @@ entries:
 #         to: 'docs'                   # -> mods\docs\INSTALL.md
 #       - from: 'SDK/**/*.h'
 #         to: 'include'                # SDK/inc/a/b.h -> mods\include\inc\a\b.h
+
+# -----------------------------------------------------------------------------
+# RULE 10: Commands Around an Update - before_update, after_update
+# -----------------------------------------------------------------------------
+# Use them for a program that needs its own command to stop and to start, for
+# example a service. Each option takes one command or a list of commands.
+#
+# The order of an update:
+#   1. The new version is downloaded. The program still runs.
+#   2. The before_update commands run, one after another.
+#   3. The files are replaced and the archive is extracted. If a file is still
+#      locked, kill_if_locked applies.
+#   4. The after_update commands run, also when step 3 failed.
+#   5. relaunch or launch applies.
+#
+# - Without a new version, no command runs.
+# - A command that fails or exceeds its time limit is logged, and the update
+#   continues.
+# - before_update_timeout and after_update_timeout set the time limit of each
+#   command, in seconds. Default: 120.
+# - {{variables}} and %ENV_VARS% work in a command.
+# - On Windows, put a program path with spaces in double quotes.
+# - No shell is used. For a .cmd file, a pipe or &&, write cmd.exe /c "...".
+#
+# Example:
+#   my_service:
+#     url: "https://github.com/username/my_service"
+#     git_asset: 'my_service-windows\.zip'
+#     target: '{{progs}}\my_service.zip'
+#     unzip_target: '{{progs}}\my_service'
+#     before_update: 'sc.exe stop my_service'
+#     before_update_timeout: 30
+#     after_update:
+#       - '"{{progs}}\my_service\my_service.exe" --migrate'
+#       - 'sc.exe start my_service'
+#     after_update_timeout: 300  # the migration can be slow
